@@ -75,6 +75,16 @@ def handle(chat,msg):
             if target.date()<now.date(): return send(chat,"Эта дата уже прошла. Введи будущую дату.",back)
         except (ValueError,IndexError): return send(chat,"Выбери событие или введи корректную дату.")
     states.pop(chat,None); targets[chat]=target; show(chat,target,now)
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from threading import Thread
+class MiniAppHandler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split("?")[0] not in ("/","/index.html"):
+            self.send_error(404)
+            return
+        self.path="/index.html"
+        super().do_GET()
+Thread(target=ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","8080"))),MiniAppHandler).serve_forever,daemon=True).start()
 marker=None
 while True:
     try:
