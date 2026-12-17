@@ -1,0 +1,65 @@
+import os, json, time, urllib.request, urllib.parse
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+TOKEN=os.environ.get("MAX_BOT_TOKEN")
+if not TOKEN: raise SystemExit("Set MAX_BOT_TOKEN in Railway Variables")
+TZ=ZoneInfo(os.getenv("BOT_TIMEZONE","Asia/Novosibirsk"))
+BASE="https://platform-api.max.ru"
+def api(path,params=None,body=None):
+    url=BASE+path+("?" + urllib.parse.urlencode(params) if params else "")
+    req=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers={"Authorization":TOKEN,"Content-Type":"application/json"})
+    with urllib.request.urlopen(req,timeout=45) as r: return json.load(r)
+buttons=[["🎂 До дня рождения","🎄 До Нового года"],["☀️ До лета","📅 До любой даты"],["🔄 Обновить","🏠 Главное меню"]]
+def send(chat,text):
+    api("/messages",{"chat_id":chat},{"text":text,"attachments":[{"type":"inline_keyboard","payload":{"buttons":[[{"type":"message","text":b} for b in row] for row in buttons]}}]})
+states={}
+targets={}
+def annual(now,m,d):
+    for y in range(now.year,now.year+9):
+        try:
+            t=datetime(y,m,d,tzinfo=TZ)
+            if t.date()>=now.date(): return t
+        except ValueError: pass
+    raise ValueError()
+def show(chat,target,now):
+    if target.date()==now.date(): return send(chat,"🎉 Событие уже сегодня!")
+    seconds=max(0,int((target-now).total_seconds()))
+    d,r=divmod(seconds,86400); h,r=divmod(r,3600); m,s=divmod(r,60)
+    send(chat,f"📅 {target:%d.%m.%Y}\nОсталось: {d} дн. {h} ч. {m} мин. {s} сек.")
+def handle(chat,msg):
+    now=datetime.now(TZ); msg=msg.strip()
+    if msg in ("/start","🏠 Главное меню","Начать"):
+        states.pop(chat,None); return send(chat,"👋 Привет! Я «До ДР». Выбери событие!")
+    if msg=="🎂 До дня рождения":
+        states[chat]="birthday"; return send(chat,"Введи день и месяц: например 07.04")
+    if msg=="📅 До любой даты":
+        states[chat]="date"; return send(chat,"Введи дату: ДД.ММ.ГГГГ")
+    if msg=="🔄 Обновить":
+        if chat in targets: return show(chat,targets[chat],now)
+        return send(chat,"Сначала выбери событие.")
+    if msg=="🎄 До Нового года": target=annual(now,1,1)
+    elif msg=="☀️ До лета": target=annual(now,6,1)
+    else:
+        try:
+            parts=list(map(int,msg.split(".")))
+            if states.get(chat)=="birthday" or len(parts)==2:
+                target=annual(now,parts[1],parts[0])
+            else: target=datetime(parts[2],parts[1],parts[0],tzinfo=TZ)
+            if target.date()<now.date(): return send(chat,"Эта дата уже прошла. Введи будущую дату.")
+        except (ValueError,IndexError): return send(chat,"Выбери событие или введи корректную дату.")
+    states.pop(chat,None); targets[chat]=target; show(chat,target,now)
+marker=None
+while True:
+    try:
+        p={"timeout":25,"limit":100}
+        if marker is not None: p["marker"]=marker
+        result=api("/updates",p)
+        marker=result.get("marker",marker)
+        for u in result.get("updates",[]):
+            try:
+                if u.get("update_type")=="bot_started": handle(u["chat_id"],"/start")
+                elif u.get("update_type")=="message_created":
+                    msg=u["message"]; handle(msg["recipient"]["chat_id"],msg.get("body",{}).get("text") or "")
+            except Exception as e: print("Update error:",type(e).__name__,flush=True)
+    except Exception as e:
+        print("Polling error:",type(e).__name__,flush=True); time.sleep(5)
